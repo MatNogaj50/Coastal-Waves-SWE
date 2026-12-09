@@ -67,7 +67,7 @@ class ShallowWaterEquationsIntegratorWithBathymetry:
         dt = dt_over_dx * self.dx
         nt = int(np.ceil(totalTime / dt))
         output = {key: [] for key in self.solvers}
-        etaMax = 0.0
+        RMax = 0.0
 
         for it in range(nt + 1):
             if it != 0:
@@ -76,11 +76,11 @@ class ShallowWaterEquationsIntegratorWithBathymetry:
                 self._apply_half_rhs(g_times_dt_over_dx=g * dt_over_dx)
                 self.solvers["uh"].advance(n_steps=1)
                 self._apply_half_rhs(g_times_dt_over_dx=g * dt_over_dx)
-            etaMax = max(etaMax, self._shoreline_elevation(eps))
+            RMax = max(RMax, self._shoreline_elevation(eps))
             if outfreq and it % outfreq == 0:
                 for key in output:
                     output[key].append(self[key].copy())
-        return output, etaMax
+        return output, RMax
 
 
 def get_initial_impulse(amplitude: float,
@@ -144,5 +144,5 @@ def run_single_case(*,
                 uh_initial=uh_initial,
                 bathymetry=bathymetry,
                 dx=dx)
-    output, eta_max = integrator(g=g, dt_over_dx=dt_over_dx, outfreq=outfreq)
-    return output, eta_max, bathymetry, gridLength
+    output, R_max = integrator(g=g, dt_over_dx=dt_over_dx, outfreq=outfreq)
+    return output, R_max, bathymetry, gridLength

@@ -9,7 +9,7 @@ amplitude = 0.4
 outfreq = 10
 EPS = 1e-3
 
-output, eta_max, bathymetry, gridLength = run_single_case(amplitude=amplitude,
+output, R_max, bathymetry, gridLength = run_single_case(amplitude=amplitude,
                                                           incline=0.1,
                                                           depth=depth,
                                                           dx=0.4,
