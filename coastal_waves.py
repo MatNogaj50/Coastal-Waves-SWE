@@ -16,7 +16,7 @@ class ShallowWaterEquationsIntegratorWithBathymetry:
         options = options or Options(nonoscillatory=True, infinite_gauge=True)
         self.bathymetry = bathymetry
         self.gridLength = len(h_initial)
-        stepper = Stepper(options=options, grid=(self.gridLength,))
+        stepper = Stepper(options=options, n_dims=1)
         boundaryConditions = (boundary_conditions.Extrapolated(),)
         advectees = {
             "h": ScalarField(h_initial,
@@ -38,91 +38,106 @@ class ShallowWaterEquationsIntegratorWithBathymetry:
     def _apply_half_rhs(self, *, g_times_dt_over_dx: float):
         self["uh"][:] -= .5 * g_times_dt_over_dx * self['h'] * np.gradient(self['h'] + self.bathymetry)
 
-    def _update_courant_numbers(self, *, mask: np.ndarray, dt_over_dx: float):
-        velocity = np.where(mask, np.nan, 0)
-        np.divide(self["uh"], self['h'], where=mask, out=velocity)
-
+    def _update_courant_numbers(self, *, dt_over_dx: float, eps: float):
         all_but_last = slice(None, -1)
-        all_but_first_and_last = slice(1, -1)
+        all_but_first = slice(1, None)
 
-        velocity_at_cell_boundaries = velocity[all_but_last] + np.diff(velocity) / 2.0
-        courant_number = self.advector.get_component(0)[all_but_first_and_last]
-        # courant_number[:] = velocity_at_cell_boundaries * dt_over_dx
-        courant_number[:] = np.clip(velocity_at_cell_boundaries * dt_over_dx, -1.0, 1.0)
+        h = self['h']
+        velocity = h * self['uh'] / (h**2 + eps**2)
+        velocity_at_cell_boundaries = np.concatenate(([velocity[0]],
+                                        (velocity[all_but_last] + velocity[all_but_first]) / 2,
+                                        [velocity[-1]]))
+        courant_number = self.advector.get_component(0)[:]
+        courant_number[:] = velocity_at_cell_boundaries * dt_over_dx
         assert np.amax(np.abs(courant_number)) <= 1.0
 
-    def __call__(self, *, g: float, dt_over_dx: float, outfreq: int, eps: float=1e-3):
-        output = {k: [] for k in self.solvers.keys()}
+    def _shoreline_elevation(self, eps: float):
         wet = self['h'] > eps
-        if np.any(wet):
-            etaMax = float(np.max(self['h'][wet] + self.bathymetry[wet]))
-        else:
-            etaMax = 0.0
+        tip = np.argmax(wet)
+        return self['h'][tip] + self.bathymetry[tip] if wet[tip] else 0.0
 
+    def __call__(self, *,
+                 g: float,
+                 dt_over_dx: float,
+                 outfreq: int = None,
+                 eps: float = 1e-3):
         h0Max = float(np.max(-self.bathymetry))
         cMax = np.sqrt(g * h0Max)
         totalTime = 1.4 * (self.gridLength * self.dx) / cMax
         dt = dt_over_dx * self.dx
         nt = int(np.ceil(totalTime / dt))
+        output = {key: [] for key in self.solvers}
+        etaMax = 0.0
+
         for it in range(nt + 1):
             if it != 0:
-                mask = self['h'] > eps
-                self._update_courant_numbers(mask=mask, dt_over_dx=dt_over_dx)
+                self._update_courant_numbers(dt_over_dx=dt_over_dx, eps=eps)
                 self.solvers["h"].advance(n_steps=1)
                 self._apply_half_rhs(g_times_dt_over_dx=g * dt_over_dx)
                 self.solvers["uh"].advance(n_steps=1)
                 self._apply_half_rhs(g_times_dt_over_dx=g * dt_over_dx)
-                wet = self['h'] > eps
-                if np.any(wet):
-                    etaMax = max(etaMax, float(np.max(self['h'][wet] + self.bathymetry[wet])))
-            if it % outfreq == 0:
-                for key in self.solvers.keys():
+            etaMax = max(etaMax, self._shoreline_elevation(eps))
+            if outfreq and it % outfreq == 0:
+                for key in output:
                     output[key].append(self[key].copy())
         return output, etaMax
 
 
-def get_initial_impulse(amplitude: float, gridLength: float, dx: float, sigma: float = 4.0):
-    x0 = gridLength * 3 / 4
-    x = np.linspace(0, gridLength, int(round(gridLength / dx)) + 1)
-    return amplitude * np.exp(-0.5 * ((x - x0) / sigma) ** 2)
+def get_initial_impulse(amplitude: float,
+                        gridLength: float,
+                        dx: float,
+                        x0: float,
+                        sigma: float = 4.0):
+    x = np.linspace(0, gridLength, int(round( gridLength / dx )) + 1 )
+    return amplitude * np.exp( -0.5 * ( ( x - x0 ) / sigma ) ** 2 )
 
-def get_bathymetry_and_length(incline: float, dx: float, greaterHeight: float, lowerHeight: float = 0.0):
-    shoreLength = ( greaterHeight - lowerHeight) / incline
-    gridLength = 2 * shoreLength if shoreLength >= 50 * dx else 100 * dx
-    numOfGridCells = int(round(gridLength / dx))
+def get_bathymetry_and_length(incline: float,
+                              dx: float,
+                              depth: float,
+                              landHeight: float,
+                              flatLength: float):
+    landLength = landHeight / incline
+    shoreLength = depth / incline
+    gridLength = landLength + shoreLength + flatLength
+    numOfGridCells = int(round( gridLength / dx ))
     x = np.linspace(0, gridLength, numOfGridCells + 1)
-    bathymetry = lowerHeight + incline * x
-    bathymetry[ bathymetry > greaterHeight ] = greaterHeight
+    bathymetry = incline * (x - landLength)
+    bathymetry[bathymetry > depth] = depth
     return -1.0 * bathymetry, gridLength
 
 def get_uh_initial(bathymetry: np.ndarray, impulse: np.ndarray, g: float):
-    h0_right = -bathymetry[-1]
-    u_initial = -np.sqrt(g / h0_right) * impulse
-    uh_initial = (h0_right + impulse) * u_initial
+    depth = -bathymetry[-1]
+    u_initial = -np.sqrt(g / depth) * impulse
+    uh_initial = (depth + impulse) * u_initial
     return uh_initial
 
 def run_single_case(*,
                     amplitude: float,
                     incline: float,
-                    greaterHeight: float,
+                    depth: float,
                     dx: float,
-                    cfl_target: float,
-                    outfreq: int,
-                    lowerHeight: float = 0.0,
-                    g: float = 9.81
+                    cTarget: float,
+                    outfreq: int=None,
+                    g: float=9.81
                     ):
-    print(dx)
+    sigma = np.sqrt(2 * depth**3 / (3 * amplitude))
     bathymetry, gridLength = get_bathymetry_and_length(incline=incline,
                                                        dx=dx,
-                                                       greaterHeight=greaterHeight,
-                                                       lowerHeight=lowerHeight
-                                                       )
-    impulse = get_initial_impulse(amplitude=amplitude, gridLength=gridLength, dx=dx)
-    h_initial = impulse - bathymetry
-    uh_initial = get_uh_initial(bathymetry=bathymetry, impulse=impulse, g=g)
+                                                       depth=depth,
+                                                       landHeight=0.5 * depth,
+                                                       flatLength=9 * sigma)
+    impulse = get_initial_impulse(amplitude=amplitude,
+                                  gridLength=gridLength,
+                                  dx=dx,
+                                  x0=gridLength - 5 * sigma,
+                                  sigma=sigma)
+    h_initial = np.maximum(impulse - bathymetry, 0.0)
+    uh_initial = get_uh_initial(bathymetry=bathymetry,
+                                impulse=impulse,
+                                g=g)
 
-    c_max = np.sqrt( g * ( greaterHeight + amplitude ))
-    dt_over_dx = cfl_target / c_max
+    cMax = np.sqrt( g * ( depth + amplitude ))
+    dt_over_dx = cTarget / cMax
 
     integrator = ShallowWaterEquationsIntegratorWithBathymetry(
                 h_initial=h_initial,

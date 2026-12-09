@@ -4,16 +4,16 @@ Numerical modeling of gravity wave propagation over variable bathymetry and run-
 
 ## Physical & Numerical Scope
 
-* **Physical model:** 1D shallow water equations over variable bed elevation $b(x)$ with shoreward initial velocity coupling ($u = -\sqrt{g/h_0}\,\eta$).
+* **Physical model:** 1D shallow water equations over variable bed elevation $b(x)$ with shoreward initial velocity coupling ($u = -\sqrt{g/h_0}\,\eta$), on a planar beach with dry land above the still-water level; run-up is measured as the elevation of the wet front.
 * **Scaling analysis:** Investigation of initial impulse amplitude ($A$), offshore undisturbed depth ($h_0 = -b_{\text{end}}$), and beach slope ($\alpha$) on wave amplification and run-up, compared against Synolakis scaling trends.
-* **Impulse vs. soliton behavior:** Comparison between a fixed-width ($\sigma$) initial Gaussian impulse and solitary wave theory where wavelength/width scales with depth.
-* **Wetting-drying stability:** Handling thin water layers near the shoreline via a wet-cell threshold (`eps`), $C_{\text{target}}$ time-step control, and Courant-number clipping (`np.clip`) on the wetting front to prevent velocity spikes from $u = uh / h$ on near-dry cells.
+* **Impulse vs. soliton behavior:** The initial Gaussian impulse has its width tied to the solitary wave scaling, $\sigma = \sqrt{2h_0^3/(3A)}$, so that wavelength scales with depth and amplitude as assumed by Synolakis theory; a fixed-width impulse gives wrong trends with depth and slope.
+* **Wetting-drying stability:** Thin water layers near the shoreline are handled by a desingularized velocity, $u = h\,uh/(h^2 + \varepsilon^2)$ (`eps`), which stays bounded as $h \to 0$ and keeps $|C| \le 1$ without clipping; $C_{\text{target}}$ controls the time step, and boundary faces take the velocity of the nearest cell (open boundaries).
+* **Reproducible report:** A GitHub Actions workflow renders the notebook with Quarto into a 2-page PDF and uploads the animations as a separate artifact.
 
 ## Repository Contents
 
 * **Simulation & analysis scripts** — single-case runs and parametric sweeps across amplitude, depth, and slope.
-* **Visualizations & animations** — profile plots and 3D animations of the water surface above the bathymetry (`matplotlib`, `FuncAnimation`).
-* **Presentation (LaTeX / Beamer)** — slides covering the physical model, numerical challenges on the wetting front, scaling comparison, and conclusions.
+* **Visualizations & animations** — 3D and cross-section animations of the water surface above the bathymetry (`matplotlib`, `FuncAnimation`).
 
 ## Stack
 
