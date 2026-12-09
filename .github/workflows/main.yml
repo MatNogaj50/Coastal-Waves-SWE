@@ -1,0 +1,29 @@
+name: raport
+on: push
+
+jobs:
+  raport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          tinytex: true
+      - run: pip install -r requirements.txt
+      - run: mkdir -p charts
+      - run: quarto render raport.ipynb --execute --to pdf
+      - uses: actions/upload-artifact@v7
+        with:
+          path: raport.pdf
+          archive: false
+
+  animations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install -r requirements.txt
+      - run: python animations.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: animations
+          path: animations/
